@@ -1,0 +1,9 @@
+{
+  "name": "zapeia-ponte",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ponte pessoal do Zapeia: toca dentro do site os canais que só existem em http",
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev" },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "cloudflare": { "bindings": { "SENHA": { "description": "Cole aqui a senha que o Zapeia mostrou" } } }
+}
