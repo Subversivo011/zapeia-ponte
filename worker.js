@@ -1,7 +1,8 @@
 /* Ponte do Zapeia: busca canais que só existem em http e entrega em https, para tocarem dentro do site.
    É pessoal: só atende quem sabe a SENHA. Só passa vídeo, áudio e listas M3U8, nunca páginas.
-   Endereço: /<senha>/<link em base64url>/<nome do arquivo> */
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS', 'Access-Control-Allow-Headers': 'Range', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range' };
+   Endereço: /<senha>/<link em base64url>/<nome do arquivo>
+   Também leva à API da TorBox os pedidos do resolver.js: /<senha>/torbox/<rota> */
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Range, Authorization', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range' };
 const dizer = (s, t) => new Response(t, { status: s, headers: { ...CORS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
 const para64 = (t) => btoa(String.fromCharCode(...new TextEncoder().encode(t))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const de64 = (t) => new TextDecoder().decode(Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
@@ -32,15 +33,30 @@ function reescrever(texto, base, raiz) {
   return texto.split(/\r?\n/).map((l) => !l.trim() ? l : l[0] === '#' ? l.replace(/URI="([^"]+)"/g, (_, x) => 'URI="' + troca(x) + '"') : troca(l)).join('\n');
 }
 
+/* a TorBox recusa pedidos vindos do navegador. Passam só estas cinco rotas, com a chave que a pessoa mandou no cabeçalho; nada fica guardado aqui */
+const TORBOX = { createtorrent: 'POST', mylist: 'GET', requestdl: 'GET', checkcached: 'GET', createstream: 'GET' };
+async function torbox(req, aqui, rota) {
+  if (!Object.hasOwn(TORBOX, rota)) return dizer(404, 'Rota não permitida');
+  if (req.method !== TORBOX[rota]) return dizer(405, 'Método errado');
+  const auto = req.headers.get('Authorization') || '', h = new Headers({ Accept: 'application/json', Authorization: auto }), u = new URL('https://api.torbox.app/v1/api/' + (rota === 'createstream' ? 'stream/' : 'torrents/') + rota);
+  if (!/^Bearer [\w.-]+$/.test(auto)) return dizer(401, 'Falta a chave');
+  u.search = aqui.search; u.searchParams.delete('redirect');
+  /* o link direto pede a chave no endereço: ela entra só aqui. O IP de quem vai assistir faz a TorBox escolher o servidor mais perto */
+  if (rota === 'requestdl') { u.searchParams.set('token', auto.slice(7)); const ip = req.headers.get('CF-Connecting-IP') || ''; if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) u.searchParams.set('user_ip', ip); }
+  let corpo; if (req.method === 'POST') { corpo = await req.arrayBuffer(); if (corpo.byteLength > 65536) return dizer(413, 'Pedido grande demais'); h.set('Content-Type', req.headers.get('Content-Type') || ''); }
+  try { const r = await fetch(u, { method: req.method, headers: h, body: corpo, redirect: 'manual' }); return new Response(r.body, { status: r.status, headers: { ...CORS, 'Content-Type': r.headers.get('Content-Type') || 'application/json', 'Cache-Control': 'no-store' } }); } catch { return dizer(502, 'A TorBox não respondeu'); }
+}
+
 export default {
   async fetch(req, env, ctx) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
-    if (req.method !== 'GET' && req.method !== 'HEAD') return dizer(405, 'Só leitura');
-    const aqui = new URL(req.url), [, senha, link] = aqui.pathname.split('/');
+    const aqui = new URL(req.url), [, senha, link, rota] = aqui.pathname.split('/');
+    if (req.method !== 'GET' && req.method !== 'HEAD' && link !== 'torbox') return dizer(405, 'Só leitura');
     if (!senha) return dizer(200, 'Ponte do Zapeia no ar');
     if (!env.SENHA) return dizer(500, 'Falta a SENHA nas configurações da ponte');
     if (!await igual(decodeURIComponent(senha), env.SENHA)) return dizer(403, 'Senha errada');
-    if (link === 'ok') return dizer(200, 'zapeia-ponte 1');
+    if (link === 'ok') return dizer(200, 'zapeia-ponte 3');
+    if (link === 'torbox') return torbox(req, aqui, rota);
     let alvo; try { alvo = de64(link || ''); new URL(alvo); } catch { return dizer(400, 'Link ruim'); }
 
     let r, final; try { [r, final] = await buscar(alvo, req); } catch { return dizer(502, 'O servidor do canal não respondeu'); }

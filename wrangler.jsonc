@@ -3,5 +3,6 @@
   "name": "zapeia-ponte",
   "main": "worker.js",
   "compatibility_date": "2026-06-01",
+  "keep_vars": true,
   "observability": { "enabled": false }
 }
